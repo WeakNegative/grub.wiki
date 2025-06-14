@@ -36,13 +36,13 @@
       "sell_stoch_osc": 85
     },
     "protection": {
-      "cooldown_lookback": 2,
-      "low_profit_trade_limit": 10,
-      "max_drawdown_trade_limit": 5,
-      "stop_duration": 98,
-      "trade_limit": 7,
-      "use_low_profit": false,
-      "use_max_drawdown_protection": true,
+      "cooldown_lookback": 7,
+      "low_profit_trade_limit": 6,
+      "max_drawdown_trade_limit": 4,
+      "stop_duration": 156,
+      "trade_limit": 9,
+      "use_low_profit": true,
+      "use_max_drawdown_protection": false,
       "use_stop_protection": true
     },
     "stoploss": {

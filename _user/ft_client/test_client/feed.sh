@@ -9,10 +9,12 @@ SCORE=100
 FEE=0.003322
 TIMEFRAMES='1m 15m'
 STRATEGY=/home/runner/user_data/strategies/fibbo.json
+HYPEROPT_PARAM=user_data/strategies/hyperopt_params.json
 EDGEFILE=user_data/config_examples/config_edge.example.json
 CONFIG=user_data/config_examples/config_exchange.example.json
 PAIRFILE=user_data/config_examples/config_pairlist.example.json
 HYPERPY=/home/runner/venv/lib/python3.11/site-packages/freqtrade/optimize/hyperopt_tools.py
+DEFAULT_BRANCH=$(curl -s -H "Authorization: token $GH_TOKEN" https://api.github.com/repos/$REMOTE_REPO | jq -r .default_branch)
 
 # Define the backtesting duration (in days)
 BACKTESTING_DURATION=2  # Adjust as per your strategy
@@ -54,24 +56,34 @@ hyperopt() {
     timerange="$start_date-$end_date"
 
     spaces=$(echo "$pipeline" | jq -r '.spaces | join(" ")')  # Space-separated
+    params=$(jq -r --arg key "$spaces" '.. | objects | select(has("span")) | .span[$key] | keys' "$HYPEROPT_PARAM")
     all_losses=($(jq -r --arg loss "$hyperopt_loss" '[.built_in[], .custom_built[]] | map(select(. != $loss)) | [$loss] + . | .[]' $HYPERFILE))
 
     for losses in "${all_losses[@]}"; do
       hyperopt_loss=$(echo "$pipeline" | jq -r '.hyperopt_loss')
     done
 
-  # Get default branch
-  DEFAULT_BRANCH=$(curl -s -H "Authorization: token $GH_TOKEN" \
-    https://api.github.com/repos/$REMOTE_REPO | jq -r .default_branch)
-
-  # Trigger the workflow_dispatch
-  curl -s -X POST \
-    -H "Authorization: token $GH_TOKEN" \
-    -H "Accept: application/vnd.github.v3+json" \
-    -d "{\"ref\":\"$DEFAULT_BRANCH\"}" \
-    https://api.github.com/repos/$REMOTE_REPO/actions/workflows/matrix.yml/dispatches
-  
-  echo -e "\n$hr\nID: $id 👉 Running $hyperopt_loss\nSpaces: $spaces | Days: $days | Epochs: $epochs\n$hr"
+    # Trigger the workflow_dispatch
+    curl -s -X POST \
+      -H "Authorization: token $GH_TOKEN" \
+      -H "Accept: application/vnd.github.v3+json" \
+      -d "$(jq -n \
+        --arg space "$spaces" \
+        --arg params "$params" \
+        --arg loss "$hyperopt_loss" \
+        --arg ref "$DEFAULT_BRANCH" \
+        '{ref: $ref, inputs: {
+          matrix_json: (
+            {
+              loss: $loss,
+              space: $space,
+              params: $params
+            } | @json
+          )
+        }}')" \
+      https://api.github.com/repos/$REMOTE_REPO/actions/workflows/matrix.yml/dispatches
+ 
+    echo -e "\n$hr\nID: $id 👉 Running $hyperopt_loss\nSpaces: $spaces | Days: $days | Epochs: $epochs\n$hr"
     freqtrade hyperopt --fee=$FEE --timerange ${start_date}-${end_date} --epochs ${epochs} -j 4 \
       --spaces ${spaces} --ignore-missing-spaces --hyperopt-loss ${hyperopt_loss} \
       --enable-protections --analyze-per-epoch  --random-state ${id} \
@@ -95,12 +107,6 @@ hyperopt() {
         -H "X-GitHub-Api-Version: 2022-11-28" \
          https://api.github.com/repos/$TARGET_REPOSITORY/actions/variables/PARAMS_JSON \
         -d "$(jq -n '{name:"PARAMS_JSON", value:$value}' --arg value "$(cat "$STRATEGY")")"
-
-      curl -s -X POST \
-        -H "Authorization: Bearer ${BEARER}" \
-        -H "Content-Type: application/json" \
-          https://us-central1-feedmapping.cloudfunctions.net/function \
-        --data @${STRATEGY} | jq '.'
     fi
   done
 }
@@ -174,7 +180,7 @@ calculate_score() {
 if [[ "$1" == "listing" ]]; then
 
   echo -e "\n$hr\nLIST EXCHANGES\n$hr"
-  freqtrade list-exchanges -- help
+  freqtrade list-exchanges --help
   freqtrade list-exchanges
 
   #freqtrade show-trades
@@ -182,9 +188,9 @@ if [[ "$1" == "listing" ]]; then
   #freqtrade install-ui
   #freqtrade webserver
 
-  echo -e "\n$hr\nTEST PAIRLIST\n$hr"
-  freqtrade test-pairlist --help
-  freqtrade test-pairlist --one-column --print-json
+  #echo -e "\n$hr\nTEST PAIRLIST\n$hr"
+  #freqtrade test-pairlist --help
+  #freqtrade test-pairlist --one-column --print-json
 
   echo -e "\n$hr\nSTRATEGIES\n$hr"
   freqtrade list-strategies --help
@@ -199,11 +205,11 @@ else
 
   echo -e "\n$hr\nTEST DOWNLOAD\n$hr"
   freqtrade download-data --help
-  freqtrade download-data --timeframes $TIMEFRAMES --timerange="$TD"
+  #freqtrade download-data --timeframes $TIMEFRAMES --timerange="$TD" --verbose
 
-  echo -e "\n$hr\nLIST DATA\n$hr"
-  freqtrade list-data --help
-  freqtrade list-data
+  #echo -e "\n$hr\nLIST DATA\n$hr"
+  #freqtrade list-data --help
+  #freqtrade list-data
 
   #echo -e "\n$hr\nSHOW EDGE\n$hr"
   #freqtrade edge --help
@@ -216,6 +222,12 @@ else
   rm -rf /home/runner/user_data/backtest_results/*
   freqtrade backtesting --fee=$FEE --timerange="$TB" --enable-protections
 
+  # Scoring breakdown:
+  # Winrate: 25 pts
+  # Profit per trade: 25 pts
+  # Total profit: 25 pts
+  # Drawdown ratio: 20 pts
+  # Trade count bonus (capped): 5 pts
   calculate_score
   OLD_SCORE=$SCORE
   echo "SCORE: $OLD_SCORE"
